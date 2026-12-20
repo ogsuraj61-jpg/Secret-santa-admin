@@ -180,7 +180,11 @@ td{color:var(--text)}
       </div>
 
       <div class="toolbar" style="margin-top:20px">
-        <input id="nameSearchInput" placeholder="Search name or phone number...">
+        <input
+  id="nameSearchInput"
+  placeholder="Search name or phone number..."
+  oninput="searchNamePool()"
+>
       </div>
 
       <div class="table-wrap">
