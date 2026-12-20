@@ -307,7 +307,8 @@ async function loadData() {
     if (participantsResult.error) throw participantsResult.error;
     if (assignmentsResult.error) throw assignmentsResult.error;
     if (namesResult.error) throw namesResult.error;
-
+allNames = namesResult.data || [];
+renderNamePool(allNames);
     const nameMap = new Map(
       (namesResult.data || []).map(n => [n.id, n])
     );
