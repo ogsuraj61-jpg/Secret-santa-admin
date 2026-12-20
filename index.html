@@ -79,6 +79,16 @@ td{color:var(--text)}
 .pending{background:#57451c;color:#f5df9d}
 .unassigned{background:#493033;color:#ffb2b2}
 .empty{text-align:center;padding:35px;color:var(--muted)}
+
+.action-cell{display:flex;gap:7px;flex-wrap:wrap;min-width:190px}
+.action-btn{padding:7px 10px;font-size:11px}
+.danger-panel{border-color:#a94343;background:linear-gradient(145deg,#3a1c1fea,#241414f2)}
+.danger-panel p{color:#e8caca;margin-top:-8px}
+button.danger{background:#63272b;border-color:#c65b62;color:#ffe1e1}
+.pin-modal{position:fixed;inset:0;background:#000b;display:flex;align-items:center;justify-content:center;padding:18px;z-index:20}
+.pin-card{width:min(420px,100%);background:#0d2921;border:1px solid var(--gold);border-radius:18px;padding:25px;box-shadow:0 20px 60px #0009}
+.pin-value{font-size:34px;letter-spacing:7px;text-align:center;color:var(--gold2);font-weight:900;background:#061a14;padding:18px;border-radius:12px;margin:18px 0}
+.pin-actions{display:flex;gap:10px;flex-wrap:wrap}
 @media(max-width:700px){
   .stats{grid-template-columns:repeat(2,1fr)}
   main{padding:0 13px 40px}
@@ -138,7 +148,7 @@ td{color:var(--text)}
       <div id="dataMessage" class="message muted">Loading participant data...</div>
 
       <div class="table-wrap">
-        <table>
+        <table style="min-width:950px">
           <thead>
             <tr>
               <th>Participant</th>
@@ -146,14 +156,23 @@ td{color:var(--text)}
               <th>Assigned Name</th>
               <th>Status</th>
               <th>Registered</th>
+              <th>Actions</th>
             </tr>
           </thead>
           <tbody id="participantRows">
-            <tr><td colspan="5" class="empty">Loading...</td></tr>
+            <tr><td colspan="6" class="empty">Loading...</td></tr>
           </tbody>
         </table>
       </div>
     </section>
+
+    <section class="panel danger-panel">
+      <h2>Danger Zone ⚠️</h2>
+      <p>Resetting all assignments removes every participant's current assigned name. Participants and PINs will remain unchanged.</p>
+      <button class="danger" id="resetAllBtn">Reset All Assignments</button>
+      <div id="adminActionMessage" class="message" role="status"></div>
+    </section>
+
         <section class="panel">
       <div class="topline">
         <h2>Name Pool Management 🎁</h2>
@@ -204,6 +223,19 @@ td{color:var(--text)}
     </section>
   </section>
 </main>
+
+<div id="pinModal" class="pin-modal hidden" role="dialog" aria-modal="true" aria-labelledby="pinModalTitle">
+  <div class="pin-card">
+    <h2 id="pinModalTitle">New Participant PIN</h2>
+    <p class="muted">Share this PIN securely with the participant. It will only be shown here once.</p>
+    <div id="newPinValue" class="pin-value">------</div>
+    <div class="pin-actions">
+      <button class="primary" id="copyPinBtn">Copy PIN</button>
+      <button id="closePinBtn">Close</button>
+    </div>
+    <div id="pinModalMessage" class="message" role="status"></div>
+  </div>
+</div>
 
 <script>
 const SUPABASE_URL = 'https://psmipinxuvubprarphah.supabase.co';
@@ -346,7 +378,7 @@ renderNamePool(allNames);
     console.error(error);
     message('dataMessage', error.message || 'Could not load dashboard data.', 'error');
     $('participantRows').innerHTML =
-      '<tr><td colspan="5" class="empty">Unable to load data.</td></tr>';
+      '<tr><td colspan="6" class="empty">Unable to load data.</td></tr>';
   }
 }
 let allNames = [];
@@ -407,7 +439,7 @@ function renderRows(rows) {
 
   if (!rows.length) {
     $('participantRows').innerHTML =
-      '<tr><td colspan="5" class="empty">No participants found.</td></tr>';
+      '<tr><td colspan="6" class="empty">No participants found.</td></tr>';
     return;
   }
 
@@ -434,6 +466,10 @@ function renderRows(rows) {
         <td>${escapeHTML(p.assignedName || '—')}</td>
         <td><span class="status ${statusClass}">${status}</span></td>
         <td>${escapeHTML(date)}</td>
+        <td class="action-cell">
+          <button class="action-btn" data-action="pin" data-phone="${escapeHTML(p.phone)}">Reset PIN</button>
+          <button class="action-btn" data-action="assignment" data-id="${escapeHTML(p.id)}">Reset Assignment</button>
+        </td>
       </tr>
     `;
   }).join('');
@@ -495,6 +531,101 @@ function exportCSV() {
   link.click();
   URL.revokeObjectURL(url);
 }
+
+async function runAdminAction(button, action) {
+  const {data: sessionData, error: sessionError} = await db.auth.getSession();
+  if (sessionError || !sessionData.session || sessionData.session.user.id !== ADMIN_UID) {
+    await db.auth.signOut();
+    showLogin();
+    message('loginMessage', 'Admin session expired. Please sign in again.', 'error');
+    return null;
+  }
+
+  button.disabled = true;
+  try {
+    const result = await action();
+    if (result.error) throw result.error;
+    return result.data;
+  } catch (error) {
+    message('adminActionMessage', error.message || 'Action failed.', 'error');
+    return null;
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function showPin(pin) {
+  $('newPinValue').textContent = String(pin || '');
+  $('pinModalMessage').textContent = '';
+  $('pinModal').classList.remove('hidden');
+}
+
+$('participantRows').addEventListener('click', async event => {
+  const button = event.target.closest('button[data-action]');
+  if (!button) return;
+
+  const action = button.dataset.action;
+  if (action === 'pin') {
+    const phone = button.dataset.phone;
+    if (!confirm(`Generate a new PIN for ${phone}? The old PIN will stop working.`)) return;
+    const data = await runAdminAction(button, () =>
+      db.rpc('admin_reset_participant_pin', {p_phone: phone})
+    );
+    if (data) {
+      if (!data.pin) {
+        message('adminActionMessage', 'PIN reset response did not include a PIN. Check the Supabase function response.', 'error');
+        return;
+      }
+      showPin(data.pin);
+      message('adminActionMessage', 'PIN reset successfully.', 'success');
+    }
+    return;
+  }
+
+  if (action === 'assignment') {
+    const participantId = button.dataset.id;
+    if (!confirm('Reset this participant’s assignment? Their assigned name will become available again.')) return;
+    const data = await runAdminAction(button, () =>
+      db.rpc('admin_reset_assignment', {p_participant_id: participantId})
+    );
+    if (data) {
+      message('adminActionMessage', 'Participant assignment reset successfully.', 'success');
+      await loadData();
+    }
+  }
+});
+
+$('resetAllBtn').addEventListener('click', async event => {
+  const button = event.currentTarget;
+  if (!confirm('WARNING: This will delete ALL assignments for EVERY participant. Participants and PINs will remain. Continue?')) return;
+  const confirmation = prompt('Type RESET ALL to confirm this action:');
+  if (confirmation !== 'RESET ALL') {
+    message('adminActionMessage', 'Reset all cancelled. Confirmation text did not match.', '');
+    return;
+  }
+  const data = await runAdminAction(button, () =>
+    db.rpc('admin_reset_all_assignments')
+  );
+  if (data) {
+    message('adminActionMessage', `All assignments reset. ${data.deleted_assignments ?? 0} assignment record(s) deleted.`, 'success');
+    await loadData();
+  }
+});
+
+$('copyPinBtn').addEventListener('click', async () => {
+  const pin = $('newPinValue').textContent;
+  try {
+    await navigator.clipboard.writeText(pin);
+    message('pinModalMessage', 'PIN copied. Store it securely.', 'success');
+  } catch (error) {
+    message('pinModalMessage', 'Clipboard access failed. Select and copy the PIN manually.', 'error');
+  }
+});
+
+$('closePinBtn').addEventListener('click', () => {
+  $('pinModal').classList.add('hidden');
+  $('newPinValue').textContent = '------';
+});
 
 $('loginBtn').addEventListener('click', login);
 $('password').addEventListener('keydown', e => {
