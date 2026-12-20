@@ -344,7 +344,47 @@ async function loadData() {
       '<tr><td colspan="5" class="empty">Unable to load data.</td></tr>';
   }
 }
+let allNames = [];
 
+function renderNamePool(names) {
+  const assigned = names.filter(n => n.is_assigned === true).length;
+  const available = names.length - assigned;
+
+  $('totalNames').textContent = names.length;
+  $('assignedNames').textContent = assigned;
+  $('availableNames').textContent = available;
+  $('unassignedNames').textContent = available;
+  $('namePoolCount').textContent = `${names.length} Names`;
+
+  if (!names.length) {
+    $('namePoolRows').innerHTML =
+      '<tr><td colspan="3" class="empty">No names found.</td></tr>';
+    return;
+  }
+
+  $('namePoolRows').innerHTML = names.map(n => `
+    <tr>
+      <td>${escapeHTML(n.Name)}</td>
+      <td>${escapeHTML(n['Phone Number'] || '—')}</td>
+      <td>
+        <span class="status ${n.is_assigned ? 'revealed' : 'pending'}">
+          ${n.is_assigned ? 'Assigned' : 'Available'}
+        </span>
+      </td>
+    </tr>
+  `).join('');
+}
+
+function searchNamePool() {
+  const term = $('nameSearchInput').value.toLowerCase().trim();
+
+  const filtered = allNames.filter(n =>
+    String(n.Name || '').toLowerCase().includes(term) ||
+    String(n['Phone Number'] || '').toLowerCase().includes(term)
+  );
+
+  renderNamePool(filtered);
+}
 function updateStats() {
   const assigned = allParticipants.filter(p => p.assignment).length;
   const revealed = allParticipants.filter(
